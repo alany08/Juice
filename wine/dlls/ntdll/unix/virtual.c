@@ -305,6 +305,20 @@ static inline BOOL is_vprot_exec_write( BYTE vprot )
     return (vprot & VPROT_EXEC) && (vprot & (VPROT_WRITE | VPROT_WRITECOPY));
 }
 
+#if defined(__APPLE__) && defined(__aarch64__)
+static void *juice_pick_usd_slot( void )
+{
+    vm_address_t addr = 0x200000000ull;        /* hint: above the app image/heap area */
+    const vm_size_t size = 0x10000;            /* 64K granularity */
+
+    if (vm_allocate( mach_task_self(), &addr, size, VM_FLAGS_ANYWHERE ) != KERN_SUCCESS)
+        return NULL;
+    vm_deallocate( mach_task_self(), addr, size );
+    if (addr & granularity_mask) return NULL;  /* must be 64K aligned */
+    return (void *)addr;
+}
+#endif
+
 /* mmap() anonymous memory at a fixed address */
 void *anon_mmap_fixed( void *start, size_t size, int prot, int flags )
 {
@@ -4484,7 +4498,15 @@ TEB *virtual_alloc_first_teb(void)
         }
     }
 #endif
-
+    
+#if defined(__APPLE__) && defined(__aarch64__)
+    if (!getenv( "JUICE_LOWVA_READY" ))
+    {
+        void *slot = juice_pick_usd_slot();
+        if (slot) user_shared_data = slot;
+    }
+#endif
+    
     /* reserve space for shared user data */
     status = NtAllocateVirtualMemory( NtCurrentProcess(), (void **)&user_shared_data, 0, &data_size,
                                       MEM_RESERVE | MEM_COMMIT, PAGE_READONLY );
